@@ -435,7 +435,7 @@ def get_expected_recipes() -> list[dict[str, Any]]:
                 },
                 "image": {
                     "name": "ghcr.io/openzim/zimit",
-                    "tag": "3.1.3",
+                    "tag": "3.2.0",
                 },
                 "monitor": False,
                 "platform": "shamela",
@@ -459,7 +459,7 @@ def get_expected_recipes() -> list[dict[str, Any]]:
             "archived": False,
             "context": "",
             "offliner": "zimit",
-            "version": "3.1.3",
+            "version": "3.2.0",
         }
         for category_key, category_data in static_data.items()
         if _is_needed(category_key, category_data)
