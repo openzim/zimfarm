@@ -2,7 +2,6 @@ from typing import Any
 
 import requests
 
-from recipesauto.constants import logger
 from recipesauto.context import Context
 from recipesauto.utils import check_zim_name
 
@@ -51,7 +50,6 @@ def get_expected_recipes() -> list[dict[str, Any]]:
         for topic in _get_ted_topics()
         if topic["count"] >= MINIMUM_VIDEOS_NUMBER  # do not consider too small topics
     ]
-    logger.info(f"mul recipe => {','.join(sorted(topics))}")
     return [
         {
             "category": "ted",
@@ -73,7 +71,7 @@ def get_expected_recipes() -> list[dict[str, Any]]:
                 },
                 "image": {
                     "name": "ghcr.io/openzim/ted",
-                    "tag": "3.2.1",
+                    "tag": "3.3.0",
                 },
                 "monitor": False,
                 "platform": "ted",
@@ -91,12 +89,55 @@ def get_expected_recipes() -> list[dict[str, Any]]:
             "tags": [
                 "ted-by-topic",
             ],
-            "version": "3.2.1",
+            "version": "3.3.0",
             "archived": False,
             "context": "",
             "offliner": "ted",
         }
         for topic in topics
+    ] + [
+        {
+            "category": "ted",
+            "config": {
+                "offliner": {
+                    "description": "A collection of all TED videos",
+                    "title": "All TED videos",
+                    "topics": "all",
+                    "name": check_zim_name("ted_mul_all"),
+                    "format": "webm",
+                    "low-quality": True,
+                    "optimization-cache": context.values["ted_optim_url"],
+                    "output": "/output",
+                    "tmp-dir": "/output",
+                    "subtitles": "all",
+                    "publisher": "openZIM",
+                    "offliner_id": "ted",
+                },
+                "image": {
+                    "name": "ghcr.io/openzim/ted",
+                    "tag": "3.3.0",
+                },
+                "monitor": False,
+                "platform": "ted",
+                "resources": {
+                    "cpu": 3,
+                    "disk": 214748364800,
+                    "memory": 8589934592,
+                },
+                "warehouse_path": "/ted",
+            },
+            "enabled": True,
+            "language": "mul",
+            "name": "ted_topic_all",
+            "periodicity": "quarterly",
+            "tags": [
+                "ted-by-topic",
+            ],
+            "version": "3.3.0",
+            "archived": False,
+            "context": "",
+            "offliner": "ted",
+        }
     ]
 
 
