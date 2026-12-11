@@ -1,4 +1,3 @@
-import json
 from typing import Any
 
 import requests
@@ -9,8 +8,33 @@ from recipesauto.utils import check_zim_name
 
 context = Context.get()
 
-SEARCH_URL = "https://zenith-prod-alt.ted.com/api/search"
-TED_INDEX_NAME = "coyote_models_acme_videos_alias_38ce41d1f97ca56a38068f613af166da"
+GRAPHQL_URL = "https://gql.ted.com/graphql"
+
+# GraphQL operation listing the topics of https://www.ted.com/talks, along with
+# their number of talks, as the facets of an unfiltered talks search. Only topics
+# which have at least one talk are listed.
+TOPICS_QUERY_NAME = "TalkIndexTopics"
+TOPICS_QUERY = """\
+query TalkIndexTopics {
+  search(
+    q: ""
+    category: VIDEOS
+    talkFilters: {}
+    talkSort: NEWEST
+    page: 1
+    perPage: 1
+  ) {
+    status
+    talkFacets {
+      topics {
+        value
+        count
+      }
+    }
+  }
+}
+"""
+
 MINIMUM_VIDEOS_NUMBER = 5
 
 
@@ -22,36 +46,10 @@ TED_TAGS = {"gaming": "gaming", "conducting": "Music"}
 
 
 def get_expected_recipes() -> list[dict[str, Any]]:
-    data = [
-        {
-            "indexName": TED_INDEX_NAME,
-            "params": {
-                "attributeForDistinct": "objectID",
-                "distinct": 1,
-                "facets": ["subtitle_languages", "tags"],
-                "highlightPostTag": "__/ais-highlight__",
-                "highlightPreTag": "__ais-highlight__",
-                "hitsPerPage": 1,
-                "maxValuesPerFacet": 500,
-                "page": 0,
-                "query": "",
-                "tagFilters": "",
-            },
-        }
-    ]
-    req = requests.post(
-        SEARCH_URL,
-        headers={"User-Agent": "Mozilla/5.0"},
-        json=data,
-        timeout=context.http_timeout,
-    )
-    req.raise_for_status()
     topics = [
-        topic
-        for topic, count in json.loads(req.content)["results"][0]["facets"][
-            "tags"
-        ].items()
-        if count >= MINIMUM_VIDEOS_NUMBER  # do not consider too small topics
+        topic["value"]
+        for topic in _get_ted_topics()
+        if topic["count"] >= MINIMUM_VIDEOS_NUMBER  # do not consider too small topics
     ]
     logger.info(f"mul recipe => {','.join(sorted(topics))}")
     return [
@@ -102,6 +100,25 @@ def get_expected_recipes() -> list[dict[str, Any]]:
     ]
 
 
+def _get_ted_topics() -> list[dict[str, Any]]:
+    """topics of ted.com/talks, each with its number of talks"""
+
+    req = requests.post(
+        GRAPHQL_URL,
+        headers={"User-Agent": "Mozilla/5.0"},
+        json={"operationName": TOPICS_QUERY_NAME, "query": TOPICS_QUERY},
+        timeout=context.http_timeout,
+    )
+    req.raise_for_status()
+    result = req.json()
+    if errors := result.get("errors"):
+        raise ValueError(f"TED topics list returned error(s): {errors}")
+    topics = result["data"]["search"]["talkFacets"]["topics"]
+    if not topics:
+        raise ValueError("TED topics list came back empty")
+    return topics
+
+
 def _get_memory_for_topic(topic: str) -> int:
     clean_topic = _get_clean_topic_name(topic)
     if clean_topic == "ted-conference":
@@ -112,7 +129,7 @@ def _get_memory_for_topic(topic: str) -> int:
 
 
 def _get_clean_topic_name(ted_topic_name: str) -> str:
-    clean_topic = ted_topic_name.replace(" ", "-").replace("'", "")
+    clean_topic = ted_topic_name.strip().replace(" ", "-").replace("'", "")
     if "lgbtqia+" in clean_topic:
         clean_topic = clean_topic.replace("lgbtqia+", "lgbtqia")
     if "español" in clean_topic:
