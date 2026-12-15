@@ -30,7 +30,7 @@ def _get_team_ids(
 
     Returns None when the account is not scoped to any team (global roles),
     """
-    if account is None or RoleEnum(account.role) == RoleEnum.PUBLIC_VIEWER:
+    if account is None or account.role in ("custom", RoleEnum.PUBLIC_VIEWER):
         return _get_public_team_ids(session)
 
     role = RoleEnum(account.role)

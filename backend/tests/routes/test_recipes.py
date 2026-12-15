@@ -100,6 +100,7 @@ def test_get_recipes(
             id="global-viewer",
         ),
         pytest.param(RoleEnum.PUBLIC_VIEWER, {"wikipedia_fr_all"}, id="public-viewer"),
+        pytest.param("custom", {"wikipedia_fr_all"}, id="custom"),
         pytest.param(
             RoleEnum.TEAM_EDITOR,
             {"wikipedia_fr_all", "wikipedia_en_all"},
@@ -113,7 +114,7 @@ def test_get_recipes_filters_by_viewable_teams(
     create_team: Callable[..., Team],
     create_team_permission: Callable[..., TeamPermission],
     create_recipe: Callable[..., Recipe],
-    permission: RoleEnum,
+    permission: RoleEnum | str,
     expected_names: set[str],
 ):
     """Test that GET /v2/recipes returns recipes from member and public teams"""

@@ -604,9 +604,10 @@ def test_get_task_populate_zim_urls_cms_api_error(
     [
         (RoleEnum.GLOBAL_VIEWER, {"wikipedia_fr_all", "wikipedia_en_all"}),
         (RoleEnum.PUBLIC_VIEWER, {"wikipedia_fr_all"}),
+        ("custom", {"wikipedia_fr_all"}),
         (RoleEnum.TEAM_EDITOR, {"wikipedia_en_all"}),
     ],
-    ids=["global-viewer", "public-viewer", "team-editor"],
+    ids=["global-viewer", "public-viewer", "custom", "team-editor"],
 )
 def test_get_tasks_filters_by_accessible_teams(
     client: TestClient,
@@ -616,7 +617,7 @@ def test_get_tasks_filters_by_accessible_teams(
     create_recipe: Callable[..., Recipe],
     create_task: Callable[..., Task],
     *,
-    role: RoleEnum,
+    role: RoleEnum | str,
     expected_recipe_names: set[str],
 ):
     """Test that GET /tasks only returns tasks from accessible teams"""
