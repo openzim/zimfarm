@@ -323,6 +323,11 @@ def test_get_requested_tasks_success(
             id="public-viewer-sees-public-only",
         ),
         pytest.param(
+            "custom",
+            {"wikipedia_fr_all"},
+            id="custom-sees-public-only",
+        ),
+        pytest.param(
             RoleEnum.TEAM_EDITOR,
             {"wikipedia_en_all"},
             id="team-editor-sees-team-only",
@@ -336,7 +341,7 @@ def test_get_requested_tasks_filters_by_accessible_teams(
     create_requested_task: Callable[..., RequestedTask],
     create_account: Callable[..., Account],
     create_team_permission: Callable[..., TeamPermission],
-    role: RoleEnum,
+    role: RoleEnum | str,
     expected_recipe_names: set[str],
 ):
     """Test that GET /v2/requested-tasks only returns requested tasks whose

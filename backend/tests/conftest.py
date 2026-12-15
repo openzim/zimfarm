@@ -729,7 +729,7 @@ def create_account(
     def _create_account(
         *,
         username: str | None = None,
-        permission: RoleEnum = RoleEnum.ADMIN,
+        permission: RoleEnum | str = RoleEnum.ADMIN,
         idp_sub: UUID | None = None,
     ):
         username = username or data_gen.first_name()
