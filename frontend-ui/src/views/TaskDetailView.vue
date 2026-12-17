@@ -674,7 +674,9 @@ const pipeDuration = computed(() =>
 const sortedFiles = computed(() => {
   if (!task.value?.files) return []
   return Object.values(task.value.files).sort((a, b) => {
-    return new Date(a.created_timestamp).getTime() - new Date(b.created_timestamp).getTime()
+    const aTime = a.created_timestamp || a.uploaded_timestamp || ''
+    const bTime = b.created_timestamp || b.uploaded_timestamp || ''
+    return new Date(aTime).getTime() - new Date(bTime).getTime()
   })
 })
 

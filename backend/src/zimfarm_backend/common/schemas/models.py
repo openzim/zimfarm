@@ -142,6 +142,7 @@ class FileCreateUpdateSchema(BaseModel):
     size: int | None = None
     cms_on: datetime.datetime | None = None
     cms_notified: bool | None = None
+    cms_notification_failed_permanently: bool = False
     created_timestamp: datetime.datetime | None = None
     uploaded_timestamp: datetime.datetime | None = None
     failed_timestamp: datetime.datetime | None = None

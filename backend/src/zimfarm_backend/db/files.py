@@ -31,18 +31,22 @@ def get_files_to_notify(
             func.count(File.id).over().label("nb_records"),
             File.name.label("filename"),
             Task.id.label("task_id"),
-            File.created_timestamp.label("created_timestamp"),
+            func.coalesce(File.created_timestamp, File.uploaded_timestamp).label(
+                "created_timestamp"
+            ),
         )
         .join(Task, Task.id == File.task_id)
         .where(
             # We should send notifications for files that meet the following criteria:
             # - have not been successfully notified
+            # - have not permanently failed CMS notification
             # - ZIM files have been successfully uploaded
-            # - have  check_result and check_filename
+            # - have check_result and check_filename
             # - are not older than retry_interval (if set) since check_timestamp
             #   so we don't discard notifying CMS about a file because the zimcheck
             #   results were not uploaded due to another issue.
             or_(File.cms_notified.is_(None), File.cms_notified.is_(False)),
+            File.cms_notification_failed_permanently.is_(False),
             and_(
                 File.check_result.is_not(None),
                 File.check_filename.is_not(None),
@@ -59,12 +63,17 @@ def get_files_to_notify(
             # if no retry_interval is set, this LHS of the OR evaluates to True
             | (retry_interval is None),
         )
-        .order_by(File.created_timestamp)
+        .order_by(File.uploaded_timestamp, File.created_timestamp)
         .limit(limit)
     )
 
     results = CmsPendingFileListResult(nb_records=0, files=[])
-    for nb_records, filename, task_id, created_timestamp in session.execute(stmt).all():
+    for (
+        nb_records,
+        filename,
+        task_id,
+        created_timestamp,
+    ) in session.execute(stmt).all():
         # Because the SQL window function returns the total_records
         # for every row, assign that value to the nb_records
         results.nb_records = nb_records

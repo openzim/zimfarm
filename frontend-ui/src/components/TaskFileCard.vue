@@ -30,13 +30,16 @@
         <div class="d-flex justify-space-between align-center">
           <div class="text-body-medium font-weight-medium">Size</div>
           <div class="text-body-medium font-weight-medium">
-            {{ formattedBytesSize(file.size) }}
+            {{ file.size != null ? formattedBytesSize(file.size) : '-' }}
           </div>
         </div>
 
         <div class="d-flex justify-space-between align-center">
           <div class="text-body-medium font-weight-medium">Created After</div>
-          <v-tooltip :text="formatDt(file.created_timestamp)">
+          <v-tooltip
+            :text="file.created_timestamp ? formatDt(file.created_timestamp) : ''"
+            :disabled="!file.created_timestamp"
+          >
             <template #activator="{ props: tooltipProps }">
               <div v-bind="tooltipProps" class="text-body-medium font-weight-medium">
                 {{ createdAfterTime }}
@@ -76,7 +79,7 @@
 
         <div class="d-flex justify-space-between align-center">
           <div class="text-body-medium font-weight-medium">Quality Check</div>
-          <div v-if="file.check_result !== undefined" class="d-flex align-center">
+          <div v-if="file.check_result != null" class="d-flex align-center">
             <v-tooltip :text="`Return code: ${file.check_result}`">
               <template #activator="{ props: tooltipProps }">
                 <v-icon
@@ -105,9 +108,25 @@
           <div v-else class="text-body-medium text-grey">-</div>
         </div>
 
-        <div v-if="file.cms_notified" class="d-flex justify-space-between align-center">
+        <div
+          v-if="file.cms_notified || file.cms_notification_failed_permanently"
+          class="d-flex justify-space-between align-center"
+        >
           <div class="text-body-medium font-weight-medium">CMS Status</div>
-          <div v-if="!cmsBookId" class="text-body-medium text-grey">-</div>
+          <div v-if="file.cms_notification_failed_permanently" class="d-flex align-center ga-1">
+            <v-tooltip :text="cmsPermanentFailureTooltip" location="top">
+              <template #activator="{ props: tooltipProps }">
+                <div
+                  v-bind="tooltipProps"
+                  class="text-body-medium text-error d-flex align-center ga-1"
+                >
+                  <v-icon color="error" size="small">mdi-alert-circle</v-icon>
+                  <span>Failed permanently</span>
+                </div>
+              </template>
+            </v-tooltip>
+          </div>
+          <div v-else-if="!cmsBookId" class="text-body-medium text-grey">-</div>
           <div v-else-if="cmsChecking" class="text-body-medium text-grey d-flex align-center ga-1">
             <v-progress-circular indeterminate size="16" width="2" color="primary" />
             <span>Checking...</span>
@@ -161,7 +180,11 @@
     <v-divider />
 
     <v-card-actions class="pa-3 justify-end">
-      <v-menu v-if="file.info" location="bottom" :close-on-content-click="false">
+      <v-menu
+        v-if="file.info && Object.keys(file.info).length > 0"
+        location="bottom"
+        :close-on-content-click="false"
+      >
         <template #activator="{ props: menuProps }">
           <v-tooltip location="top">
             <template #activator="{ props: tooltipProps }">
@@ -232,6 +255,7 @@ const displayName = computed(() => {
 })
 
 const createdAfterTime = computed(() => {
+  if (!props.file.created_timestamp) return '-'
   return formatDurationBetween(
     getTimestampStringForStatus(props.task.timestamp, 'scraper_started'),
     props.file.created_timestamp,
@@ -239,7 +263,7 @@ const createdAfterTime = computed(() => {
 })
 
 const uploadDurationTime = computed(() => {
-  if (!props.file.uploaded_timestamp) return '-'
+  if (!props.file.uploaded_timestamp || !props.file.created_timestamp) return '-'
   return formatDurationBetween(props.file.created_timestamp, props.file.uploaded_timestamp)
 })
 
@@ -260,6 +284,12 @@ const cmsStore = useCmsStore()
 const cmsBookId = computed(() => props.file.info?.id || '')
 const cmsTarget = ref<CmsTarget | null>(null)
 const cmsChecking = ref(false)
+const cmsPermanentFailureTooltip = computed(() => {
+  if (props.file.cms_on) {
+    return `CMS notification failed permanently on ${formatDt(props.file.cms_on)} and will not be retried`
+  }
+  return 'CMS notification failed permanently and will not be retried'
+})
 
 const resolveCms = async () => {
   if (!props.file.cms_notified || !cmsBookId.value) {

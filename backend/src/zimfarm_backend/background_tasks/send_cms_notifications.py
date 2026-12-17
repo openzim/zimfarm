@@ -115,21 +115,76 @@ class CMSClientTokenProvider:
 cms_client_token_provider = CMSClientTokenProvider()
 
 
+class PermanentCmsNotificationError(Exception):
+    """Raised when a CMS notification failure is known to be permanent"""
+
+
+class MissingZimInfoError(PermanentCmsNotificationError):
+    """Raised when a file lacks the ZIM info needed to advertise it to CMS"""
+
+
 def advertise_book_to_cms(session: OrmSession, task: TaskFullSchema, file_name: str):
     """inform openZIM CMS (or compatible) of a created ZIM in the farm
 
-    Safe to re-run as successful requests are skipped
+    Safe to re-run as successful and permanently failed requests are skipped
     """
 
     file_data = task.files[file_name]
+    log_ctx = f"file {file_name} of task {task.id}"
 
     if file_data.cms_notified:
         logger.warning(f"Book {file_data.name} already advertised to CMS")
         return
+
+    if file_data.cms_notification_failed_permanently:
+        logger.warning(
+            f"Book {file_data.name} ({log_ctx}) already marked as permanently "
+            "failed for CMS notification"
+        )
+        return
+
+    try:
+        payload = get_openzimcms_payload(
+            file=file_data,
+            task_id=task.id,
+            warehouse_path=task.config.warehouse_path,
+            zimcheck_base_url=(
+                task.upload.check.upload_uri if task.upload.check else None
+            ),
+            recipe_id=task.recipe_id,
+            recipe_name=task.recipe_name or task.original_recipe_name,
+        )
+    except PermanentCmsNotificationError as exc:
+        logger.error(
+            f"Unable to build CMS payload for {log_ctx}: {exc}. "
+            "Marking CMS notification as permanently failed."
+        )
+        file_data.cms_on = getnow()
+        file_data.cms_notified = False
+        file_data.cms_notification_failed_permanently = True
+        create_or_update_task_file(
+            session,
+            FileCreateUpdateSchema(
+                task_id=task.id,
+                name=file_name,
+                status=file_data.status,
+                cms_on=file_data.cms_on,
+                cms_notified=file_data.cms_notified,
+                cms_notification_failed_permanently=file_data.cms_notification_failed_permanently,
+            ),
+        )
+        return
+    except Exception:
+        logger.exception(f"Unable to build CMS payload for {log_ctx}")
+        return
+
     try:
         access_token = cms_client_token_provider.get_access_token()
     except Exception:
-        logger.exception("Unable to generate access token to authenticate with CMS")
+        logger.exception(
+            f"Unable to generate access token to authenticate with CMS "
+            f"(auth mode: {CMS_AUTH_MODE}) for {log_ctx}"
+        )
         return
 
     file_data.cms_on = getnow()
@@ -138,28 +193,21 @@ def advertise_book_to_cms(session: OrmSession, task: TaskFullSchema, file_name: 
     try:
         resp = requests.post(
             url,
-            json=get_openzimcms_payload(
-                file=file_data,
-                task_id=task.id,
-                warehouse_path=task.config.warehouse_path,
-                zimcheck_base_url=(
-                    task.upload.check.upload_uri if task.upload.check else None
-                ),
-                recipe_id=task.recipe_id,
-                recipe_name=task.recipe_name or task.original_recipe_name,
-            ),
+            json=payload,
             timeout=REQ_TIMEOUT_CMS,
             headers={"Authorization": f"Bearer {access_token}"},
         )
     except Exception:
-        logger.exception(f"Unable to advertise book to CMS at {url}")
+        logger.exception(
+            f"Unable to advertise book {payload['id']} ({log_ctx}) to CMS at {url}"
+        )
     else:
         status_code = HTTPStatus(resp.status_code)
         file_data.cms_notified = status_code.is_success
         if not status_code.is_success:
             logger.error(
-                f"CMS returned an error {resp.status_code} for book"
-                f"{file_data.info['id']}"
+                f"CMS returned an error {resp.status_code} for book {payload['id']} "
+                f"({log_ctx}): {resp.text}"
             )
 
     # record request result
@@ -184,6 +232,11 @@ def get_openzimcms_payload(
     recipe_id: UUID | None,
     recipe_name: str | None,
 ) -> dict[str, Any]:
+    if not file.info.get("id"):
+        raise MissingZimInfoError(
+            "ZIM info is missing (no book id), the `created_file` event was "
+            "probably not received from the worker"
+        )
     # remove leading "/" in warehouse path since CMS expects relative paths
     folder_name = (
         warehouse_path[1:] if warehouse_path.startswith("/") else warehouse_path
@@ -211,7 +264,6 @@ def get_openzimcms_payload(
 
 def notify_cms_for_checked_files(session: OrmSession):
     """Send notifications to CMS about checked files."""
-
     if not INFORM_CMS:
         logger.info("::: CMS notifications are disabled (INFORM_CMS=false)")
         return
@@ -224,22 +276,27 @@ def notify_cms_for_checked_files(session: OrmSession):
         logger.info("::: no files need CMS notification")
         return
 
-    logger.info(f"::: found {len(results.files)} file(s) needing CMS notification")
+    logger.info(
+        f"::: found {results.nb_records} file(s) needing CMS notification, "
+        f"processing {len(results.files)}"
+    )
 
-    nb_notified = 0
+    nb_processed = 0
 
     try:
         for file in results.files:
             task_full = get_task_by_id(session, file.task_id, accessible_team_ids=None)
             advertise_book_to_cms(session, task_full, file.filename)
-            nb_notified += 1
+            nb_processed += 1
 
             logger.debug(
-                f"Notified CMS for file {file.filename} from task {file.task_id}"
+                f"Processed CMS notification for file {file.filename} "
+                f"from task {file.task_id}"
             )
     except Exception:
         logger.exception(
-            f"Failed to send CMS notification, sent {nb_notified} notifications to CMS"
+            f"Failed to process CMS notifications, processed {nb_processed} "
+            f"of {len(results.files)} file(s)"
         )
     else:
-        logger.info(f"::: Sent {nb_notified} notifications to CMS")
+        logger.info(f"::: Processed {nb_processed} CMS notification(s)")
