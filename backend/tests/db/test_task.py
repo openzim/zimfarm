@@ -257,6 +257,7 @@ def test_create_or_update_task_file_create_minimal(dbsession: OrmSession, task: 
     assert result.name == "test_file.zim"
     assert result.status == "created"
     assert result.size is None
+    assert result.cms_notification_failed_permanently is False
     assert result.info == {}
 
 
@@ -274,6 +275,7 @@ def test_create_or_update_task_file_create_with_all_fields(
             size=1024000,
             cms_on=now,
             cms_notified=True,
+            cms_notification_failed_permanently=True,
             created_timestamp=now,
             uploaded_timestamp=now,
             failed_timestamp=None,
@@ -295,6 +297,7 @@ def test_create_or_update_task_file_create_with_all_fields(
     assert result.size == 1024000
     assert result.cms_on == now
     assert result.cms_notified is True
+    assert result.cms_notification_failed_permanently is True
     assert result.created_timestamp == now
     assert result.uploaded_timestamp == now
     assert result.failed_timestamp is None
@@ -316,6 +319,7 @@ def test_create_or_update_task_file_update_existing(dbsession: OrmSession, task:
             size=1000,
             info={"version": "1"},
             cms_notified=False,
+            cms_notification_failed_permanently=True,
         ),
     )
     dbsession.flush()
@@ -338,6 +342,7 @@ def test_create_or_update_task_file_update_existing(dbsession: OrmSession, task:
     ).scalar_one()
 
     assert result.cms_notified is False
+    assert result.cms_notification_failed_permanently is True
     assert result.size == 1000
     assert result.status == "uploaded"
     assert result.info == {"version": "2"}

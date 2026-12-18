@@ -3,6 +3,7 @@ from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 from sqlalchemy.orm import Session as OrmSession
 
 from zimfarm_backend.background_tasks import (
@@ -10,12 +11,13 @@ from zimfarm_backend.background_tasks import (
 )
 from zimfarm_backend.background_tasks.send_cms_notifications import (
     CMSClientTokenProvider,
+    advertise_book_to_cms,
     notify_cms_for_checked_files,
 )
 from zimfarm_backend.common import getnow
 from zimfarm_backend.common.schemas.models import FileCreateUpdateSchema
-from zimfarm_backend.db.models import Task
-from zimfarm_backend.db.tasks import create_or_update_task_file
+from zimfarm_backend.db.models import File, Task
+from zimfarm_backend.db.tasks import create_or_update_task_file, get_task_by_id
 
 
 def test_send_cms_notifications_disabled(
@@ -107,6 +109,7 @@ def test_send_cms_notifications_retry_failed(
             check_timestamp=getnow(),
             created_timestamp=getnow(),
             uploaded_timestamp=getnow(),
+            info={"id": "book-id"},
         ),
     )
     dbsession.flush()
@@ -140,6 +143,7 @@ def test_send_cms_notifications_retry_never_notified(
             check_timestamp=getnow(),
             created_timestamp=getnow(),
             uploaded_timestamp=getnow(),
+            info={"id": "book-id"},
         ),
     )
     dbsession.flush()
@@ -246,6 +250,7 @@ def test_send_cms_notifications_with_both_check_fields(
             check_timestamp=getnow() - timedelta(hours=1),
             created_timestamp=getnow() - timedelta(hours=1),
             uploaded_timestamp=getnow() - timedelta(hours=1),
+            info={"id": "book-id"},
         ),
     )
     dbsession.flush()
@@ -356,6 +361,7 @@ def test_send_cms_notifications_coalesce_uses_created_timestamp(
             check_timestamp=None,  # NULL
             created_timestamp=recent_created,  # Should use this
             uploaded_timestamp=recent_created,
+            info={"id": "book-id"},
         ),
     )
     dbsession.flush()
@@ -366,6 +372,219 @@ def test_send_cms_notifications_coalesce_uses_created_timestamp(
         notify_cms_for_checked_files(dbsession)
         # Should be notified - recent created_timestamp + has check field
         mock_advertise.assert_called_once()
+
+
+def test_send_cms_notifications_skip_permanently_failed(
+    dbsession: OrmSession,
+    create_file: Callable[..., File],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Test that files marked as permanently failed are skipped"""
+    monkeypatch.setattr(send_cms_notifications_module, "INFORM_CMS", True)
+    create_file(
+        name="permanently_failed.zim",
+        cms_notified=False,
+        cms_notification_failed_permanently=True,
+        cms_on=getnow(),
+        info={},
+    )
+
+    with patch(
+        "zimfarm_backend.background_tasks.send_cms_notifications.advertise_book_to_cms"
+    ) as mock_advertise:
+        notify_cms_for_checked_files(dbsession)
+        mock_advertise.assert_not_called()
+
+
+def test_send_cms_notifications_missing_zim_info_logged_once(
+    dbsession: OrmSession,
+    create_file: Callable[..., File],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Test that missing ZIM info is logged only once and marked permanently failed"""
+    monkeypatch.setattr(send_cms_notifications_module, "INFORM_CMS", True)
+    file = create_file(name="missing_info.zim", info={})
+
+    with (
+        patch("requests.post") as mock_post,
+        patch.object(send_cms_notifications_module, "logger") as mock_logger,
+    ):
+        # First run logs the error once and marks the file as permanently failed
+        notify_cms_for_checked_files(dbsession)
+        # Second run should not pick up the file or log the error again
+        notify_cms_for_checked_files(dbsession)
+
+        mock_post.assert_not_called()
+        mock_logger.error.assert_called_once()
+        message = mock_logger.error.call_args[0][0]
+        assert "missing_info.zim" in message
+        assert str(file.task_id) in message
+        assert "created_file" in message
+
+    dbsession.refresh(file)
+    assert file.cms_on is not None
+    assert file.cms_notified is False
+    assert file.cms_notification_failed_permanently is True
+
+
+def test_send_cms_notifications_retries_temporary_failure(
+    dbsession: OrmSession,
+    create_file: Callable[..., File],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Test that temporary CMS communication failures are retried and can succeed"""
+    monkeypatch.setattr(send_cms_notifications_module, "INFORM_CMS", True)
+    file = create_file(name="retry_me.zim", info={"id": "book-id"})
+
+    mock_success_response = MagicMock()
+    mock_success_response.status_code = 201
+
+    with (
+        patch.object(
+            send_cms_notifications_module.cms_client_token_provider,
+            "get_access_token",
+            return_value="token",
+        ),
+        patch(
+            "requests.post",
+            side_effect=[
+                requests.ConnectionError("CMS temporarily unreachable"),
+                mock_success_response,
+            ],
+        ) as mock_post,
+    ):
+        # First run fails with a temporary network glitch
+        notify_cms_for_checked_files(dbsession)
+        dbsession.refresh(file)
+        assert file.cms_on is not None
+        assert file.cms_notified is False
+        assert file.cms_notification_failed_permanently is False
+
+        # Second run retries and succeeds
+        notify_cms_for_checked_files(dbsession)
+        dbsession.refresh(file)
+        assert file.cms_notified is True
+        assert file.cms_notification_failed_permanently is False
+        assert mock_post.call_count == 2
+
+
+def test_advertise_book_to_cms_missing_zim_info(
+    dbsession: OrmSession,
+    create_file: Callable[..., File],
+):
+    """Test that missing ZIM info records permanent failure without sending request"""
+    file = create_file(name="missing_info.zim", info={})
+    task = get_task_by_id(dbsession, file.task_id, accessible_team_ids=None)
+
+    with (
+        patch.object(
+            send_cms_notifications_module.cms_client_token_provider,
+            "get_access_token",
+            return_value="token",
+        ),
+        patch("requests.post") as mock_post,
+        patch.object(send_cms_notifications_module, "logger") as mock_logger,
+    ):
+        advertise_book_to_cms(dbsession, task, "missing_info.zim")
+        mock_post.assert_not_called()
+        mock_logger.error.assert_called_once()
+        message = mock_logger.error.call_args[0][0]
+        assert "missing_info.zim" in message
+        assert str(file.task_id) in message
+        assert "created_file" in message
+
+    dbsession.refresh(file)
+    assert file.cms_on is not None
+    assert file.cms_notified is False
+    assert file.cms_notification_failed_permanently is True
+
+
+def test_advertise_book_to_cms_skip_already_permanently_failed(
+    dbsession: OrmSession,
+    create_file: Callable[..., File],
+):
+    """Test that permanently failed files are skipped when called directly"""
+    cms_on = getnow() - timedelta(minutes=5)
+    file = create_file(
+        name="missing_info.zim",
+        info={},
+        cms_on=cms_on,
+        cms_notified=False,
+        cms_notification_failed_permanently=True,
+    )
+    task = get_task_by_id(dbsession, file.task_id, accessible_team_ids=None)
+
+    with (
+        patch("requests.post") as mock_post,
+        patch.object(send_cms_notifications_module, "logger") as mock_logger,
+    ):
+        advertise_book_to_cms(dbsession, task, "missing_info.zim")
+        mock_post.assert_not_called()
+        mock_logger.error.assert_not_called()
+        mock_logger.warning.assert_called_once()
+
+    dbsession.refresh(file)
+    assert file.cms_on == cms_on
+    assert file.cms_notified is False
+    assert file.cms_notification_failed_permanently is True
+
+
+def test_advertise_book_to_cms_request_exception(
+    dbsession: OrmSession,
+    create_file: Callable[..., File],
+):
+    """Test that network errors are recorded as retryable, not permanent failures"""
+    file = create_file(name="book.zim", info={"id": "book-id"})
+    task = get_task_by_id(dbsession, file.task_id, accessible_team_ids=None)
+
+    with (
+        patch.object(
+            send_cms_notifications_module.cms_client_token_provider,
+            "get_access_token",
+            return_value="token",
+        ),
+        patch(
+            "requests.post", side_effect=requests.Timeout("CMS timed out")
+        ) as mock_post,
+        patch.object(send_cms_notifications_module, "logger") as mock_logger,
+    ):
+        advertise_book_to_cms(dbsession, task, "book.zim")
+        mock_post.assert_called_once()
+        mock_logger.exception.assert_called_once()
+
+    dbsession.refresh(file)
+    assert file.cms_on is not None
+    assert file.cms_notified is False
+    assert file.cms_notification_failed_permanently is False
+
+
+def test_advertise_book_to_cms_success(
+    dbsession: OrmSession,
+    create_file: Callable[..., File],
+):
+    """Test that successful CMS notifications are recorded"""
+    file = create_file(name="book.zim", info={"id": "book-id"})
+    task = get_task_by_id(dbsession, file.task_id, accessible_team_ids=None)
+
+    mock_response = MagicMock()
+    mock_response.status_code = 201
+
+    with (
+        patch.object(
+            send_cms_notifications_module.cms_client_token_provider,
+            "get_access_token",
+            return_value="token",
+        ),
+        patch("requests.post", return_value=mock_response) as mock_post,
+    ):
+        advertise_book_to_cms(dbsession, task, "book.zim")
+        mock_post.assert_called_once()
+        assert mock_post.call_args[1]["json"]["id"] == "book-id"
+
+    dbsession.refresh(file)
+    assert file.cms_on is not None
+    assert file.cms_notified is True
+    assert file.cms_notification_failed_permanently is False
 
 
 def test_cms_client_token_provider_initial_token_request():

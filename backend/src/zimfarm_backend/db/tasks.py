@@ -69,6 +69,7 @@ def create_task_file_schema(file: File) -> TaskFileSchema:
         info=file.info,
         cms_on=file.cms_on,
         cms_notified=file.cms_notified,
+        cms_notification_failed_permanently=file.cms_notification_failed_permanently,
     )
 
 

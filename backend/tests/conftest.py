@@ -4,7 +4,7 @@ import datetime
 from collections.abc import Callable, Generator
 from ipaddress import IPv4Address, IPv6Address
 from typing import Any, Literal, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -36,6 +36,7 @@ from zimfarm_backend.db import Session
 from zimfarm_backend.db.models import (
     Account,
     Base,
+    File,
     OfflinerDefinition,
     Recipe,
     RecipeDuration,
@@ -1248,6 +1249,55 @@ def create_task(
 @pytest.fixture
 def task(create_task: Callable[..., Task]) -> Task:
     return create_task()
+
+
+@pytest.fixture
+def create_file(
+    dbsession: OrmSession,
+    create_task: Callable[..., Task],
+) -> Callable[..., File]:
+    """Factory to create a task file.
+
+    By default, the file is created with all the fields needed for it to be
+    eligible for a CMS notification (uploaded, checked, with ZIM info and not yet
+    notified).
+    """
+    _now = getnow()
+
+    def _create_file(
+        *,
+        task: Task | None = None,
+        name: str | None = None,
+        status: str = "uploaded",
+        cms_on: datetime.datetime | None = None,
+        cms_notified: bool | None = None,
+        cms_notification_failed_permanently: bool = False,
+        created_timestamp: datetime.datetime | None = _now,
+        uploaded_timestamp: datetime.datetime | None = _now,
+        check_timestamp: datetime.datetime | None = _now,
+        check_result: int | None = 0,
+        check_filename: str | None = "check_report.json",
+        info: dict[str, Any] | None = None,
+    ) -> File:
+        file = File(
+            name=f"{uuid4().hex}.zim" if name is None else name,
+            status=status,
+            cms_on=cms_on,
+            cms_notified=cms_notified,
+            cms_notification_failed_permanently=cms_notification_failed_permanently,
+            created_timestamp=created_timestamp,
+            uploaded_timestamp=uploaded_timestamp,
+            check_timestamp=check_timestamp,
+            check_result=check_result,
+            check_filename=check_filename,
+            info={"id": str(uuid4())} if info is None else info,
+        )
+        file.task = create_task() if task is None else task
+        dbsession.add(file)
+        dbsession.flush()
+        return file
+
+    return _create_file
 
 
 @pytest.fixture

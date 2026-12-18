@@ -29,16 +29,18 @@ export interface TaskFileInfo {
 
 export interface TaskFile {
   name: string
-  size: number
-  created_timestamp: string
-  uploaded_timestamp?: string
-  failed_timestamp?: string
-  check_timestamp?: string
-  cms_notified?: boolean
+  size?: number | null
+  created_timestamp?: string | null
+  uploaded_timestamp?: string | null
+  failed_timestamp?: string | null
+  check_timestamp?: string | null
+  cms_on?: string | null
+  cms_notified?: boolean | null
+  cms_notification_failed_permanently?: boolean
   status: string
-  check_result?: number
-  check_filename?: string
-  check_upload_timestamp?: string
+  check_result?: number | null
+  check_filename?: string | null
+  check_upload_timestamp?: string | null
   info?: TaskFileInfo
   zim_urls: ZimUrl[] | null
 }

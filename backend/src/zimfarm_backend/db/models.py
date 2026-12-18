@@ -248,6 +248,9 @@ class File(Base):
 
     cms_on: Mapped[datetime | None] = mapped_column(default=None)
     cms_notified: Mapped[bool | None] = mapped_column(default=None, index=True)
+    cms_notification_failed_permanently: Mapped[bool] = mapped_column(
+        default=False, server_default=false()
+    )
 
     # Timestamp fields
     created_timestamp: Mapped[datetime | None] = mapped_column(default=None)
