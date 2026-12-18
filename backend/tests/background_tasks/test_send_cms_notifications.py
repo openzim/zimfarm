@@ -499,6 +499,33 @@ def test_advertise_book_to_cms_missing_zim_info(
     assert file.cms_notification_failed_permanently is True
 
 
+def test_advertise_book_to_cms_sends_digests(
+    dbsession: OrmSession,
+    create_file: Callable[..., File],
+):
+    """Test that worker-provided ZIM digests are sent to CMS"""
+    digests = {"md5": "a" * 32, "sha1": "b" * 40, "sha256": "c" * 64}
+    file = create_file(
+        name="digest.zim", info={"id": "book-id", **digests}
+    )
+    task = get_task_by_id(dbsession, file.task_id, accessible_team_ids=None)
+
+    with (
+        patch.object(
+            send_cms_notifications_module.cms_client_token_provider,
+            "get_access_token",
+            return_value="token",
+        ),
+        patch("requests.post") as mock_post,
+    ):
+        mock_post.return_value.status_code = 201
+        advertise_book_to_cms(dbsession, task, "digest.zim")
+
+    mock_post.assert_called_once()
+    payload = mock_post.call_args.kwargs["json"]
+    assert {algorithm: payload[algorithm] for algorithm in digests} == digests
+
+
 def test_advertise_book_to_cms_skip_already_permanently_failed(
     dbsession: OrmSession,
     create_file: Callable[..., File],
