@@ -38,6 +38,7 @@ from zimfarm_worker.common.docker import (
 )
 from zimfarm_worker.common.utils import format_key, format_size
 from zimfarm_worker.common.worker import BaseWorker
+from zimfarm_worker.task.digest import get_file_digests
 from zimfarm_worker.task.zim import get_zim_info
 
 SLEEP_INTERVAL = 60  # nb of seconds to sleep before watching
@@ -1084,6 +1085,10 @@ class TaskWorker(BaseWorker):
                 # inform API about new file
                 logger.info(f"Gathering ZIM metadata for {target}")
                 zim_info = get_zim_info(target)
+                try:
+                    zim_info.update(get_file_digests(target))
+                except Exception:
+                    logger.exception(f"Failed to compute digests for {target}")
                 self.mark_file_created(target.name, target.stat().st_size, zim_info)
 
     def pending_zim_files(self, kind: str) -> list[tuple[str, dict[str, str]]]:

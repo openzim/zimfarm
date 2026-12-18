@@ -259,6 +259,9 @@ def get_openzimcms_payload(
         "recipe_name": recipe_name,
         "task_id": str(task_id),
     }
+    for algorithm in ("md5", "sha1", "sha256"):
+        if digest := file.info.get(algorithm):
+            payload[algorithm] = digest
     return payload
 
 

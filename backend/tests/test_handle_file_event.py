@@ -35,6 +35,27 @@ def test_handle_file_event_created_status(dbsession: OrmSession, task: Task):
     assert result.check_timestamp is None
 
 
+def test_handle_file_event_created_status_with_digests(
+    dbsession: OrmSession, task: Task
+):
+    """Test that ZIM digests in created-file info are stored"""
+    info = {"md5": "a" * 32, "sha1": "b" * 40, "sha256": "c" * 64}
+    file_data = {
+        "name": "digests.zim",
+        "status": "created",
+        "size": 1024,
+        "info": info,
+    }
+
+    handle_file_event(dbsession, task.id, file_data, getnow())
+
+    result = dbsession.execute(
+        select(File).where(File.task_id == task.id, File.name == "digests.zim")
+    ).scalar_one()
+
+    assert result.info == info
+
+
 def test_handle_file_event_uploaded_status(dbsession: OrmSession, task: Task):
     """Test handling file event with 'uploaded' status"""
     created_timestamp = getnow()
