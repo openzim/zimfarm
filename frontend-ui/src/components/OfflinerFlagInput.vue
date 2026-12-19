@@ -282,8 +282,6 @@ function getYoutubeLinkColor(kind: YoutubeLinkKind): string {
       return 'red'
     case 'playlist':
       return 'blue'
-    case 'video':
-      return 'green'
     case 'handle':
       return 'purple'
     case 'unknown':
@@ -297,8 +295,6 @@ function getYoutubeLinkIcon(kind: YoutubeLinkKind): string {
       return 'mdi-account-circle'
     case 'playlist':
       return 'mdi-playlist-play'
-    case 'video':
-      return 'mdi-play-circle'
     case 'handle':
       return 'mdi-at'
     case 'unknown':

@@ -8,7 +8,7 @@
  * - https://stackoverflow.com/questions/19795987/youtube-channel-and-playlist-id-prefixes
  */
 
-export type YoutubeLinkKind = 'channel' | 'playlist' | 'video' | 'handle' | 'unknown'
+export type YoutubeLinkKind = 'channel' | 'playlist' | 'handle' | 'unknown'
 
 export interface YoutubeLinkItem {
   raw: string
@@ -36,9 +36,8 @@ function classifyYoutubeId(raw: string): YoutubeLinkItem {
     return { raw, kind: 'playlist', url: `https://www.youtube.com/playlist?list=${value}` }
   }
 
-  // Video IDs are typically 11 characters long
-  if (value.length === 11) {
-    return { raw, kind: 'video', url: `https://www.youtube.com/watch?v=${value}` }
+  if (/^[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}._·-]*[\p{L}\p{N}\p{M}])?$/u.test(value)) {
+    return { raw, kind: 'handle', url: `https://www.youtube.com/@${value}` }
   }
 
   return { raw, kind: 'unknown' }
