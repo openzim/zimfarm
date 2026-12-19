@@ -20,7 +20,6 @@ from zimfarm_worker.common.constants import (
     CONTAINER_TASK_IDENT,
     ENVIRONMENT,
     MONITORING_KEY,
-    PROGRESS_CAPABLE_OFFLINERS,
 )
 from zimfarm_worker.common.docker import (
     RUNNING_STATUSES,
@@ -455,11 +454,7 @@ class TaskWorker(BaseWorker):
         self.task_workdir.mkdir(exist_ok=True)
         self.host_task_workdir = host_mounts[self.workdir].joinpath(folder_name)
 
-        if (
-            self.task
-            and self.task["config"]["offliner"]["offliner_id"]
-            in PROGRESS_CAPABLE_OFFLINERS
-        ):
+        if self.task:
             self.progress_file = self.task_workdir.joinpath("task_progress.json")
 
     def cleanup_workdir(self):

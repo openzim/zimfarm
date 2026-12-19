@@ -164,18 +164,6 @@ offliners_list: list[str] = (
 SUPPORTED_OFFLINERS: list[str] = [
     offliner for offliner in offliners_list if offliner in ALL_OFFLINERS
 ]
-PROGRESS_CAPABLE_OFFLINERS = [
-    OFFLINER_ZIMIT,
-    OFFLINER_SOTOKI,
-    OFFLINER_IFIXIT,
-    OFFLINER_YOUTUBE,
-    OFFLINER_MINDTOUCH,
-    OFFLINER_GUTENBERG,
-    OFFLINER_WIKIHOW,
-    OFFLINER_MAPS,
-    OFFLINER_ZIMWRIGHT,
-    OFFLINER_PAPERS,
-]
 
 ALL_PLATFORMS = [
     "wikimedia",
