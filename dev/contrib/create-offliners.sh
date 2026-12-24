@@ -5,7 +5,7 @@
 # - fetch offliner definitions from their respective GitHub repositories
 # - register each offliner and its definition with the backend API
 
-set -e
+set -eo pipefail
 
 # List of offliners to register
 OFFLINERS=("devdocs" "freecodecamp" "papers" "ifixit" "kolibri" "maps" "mindtouch" "mwoffliner" "nautilus" "openedx" "phet" "sotoki" "ted" "youtube" "zimit" "zimwright")
@@ -178,7 +178,8 @@ echo "Fetching offliner definitions..."
 
 for offliner in "${OFFLINERS[@]}"; do
     echo "Fetching ${offliner} definition..."
-    offliner_definitions["$offliner"]=$(fetch_offliner_definition "$offliner" | jq -c '.')
+    raw_definition=$(fetch_offliner_definition "$offliner")
+    offliner_definitions["$offliner"]=$(printf '%s\n' "$raw_definition" | jq -c '.')
 done
 
 echo "All offliner definitions fetched successfully"
