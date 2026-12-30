@@ -30,7 +30,6 @@ from zimfarm_worker.common.constants import (
     parse_bool,
 )
 from zimfarm_worker.common.docker import (
-    get_label_value,
     get_running_container_name,
     inspect_container,
     inspect_image,
@@ -41,8 +40,26 @@ from zimfarm_worker.common.docker import (
     stop_container,
     stop_task_worker,
 )
+from zimfarm_worker.common.requests import Response
 from zimfarm_worker.common.utils import format_size
 from zimfarm_worker.common.worker import BaseWorker
+
+
+def _is_confirmed_task_not_found(response: Response) -> bool:
+    """Return True only for a structured Zimfarm API 404 response.
+
+    Zimfarm's RecordDoesNotExistError and HTTPException handlers return
+    ``{"success": False, "message": "..."}``. Rejecting HTML, plain-text,
+    empty, non-dict, and generic route-mismatch ``{"detail": "Not Found"}``
+    404s prevents misrouted proxies or gateway errors from canceling live tasks.
+    """
+    message = response.json.get("message")
+    return (
+        response.status_code == HTTPStatus.NOT_FOUND
+        and response.json.get("success") is False
+        and isinstance(message, str)
+        and bool(message.strip())
+    )
 
 
 class TaskIdent(NamedTuple):
@@ -346,18 +363,28 @@ class WorkerManager(BaseWorker):
             )
 
     def check_cancellation(self):
+        cancel_events = {CANCEL_REQUESTED, CANCELED}
         for task_ident in list(self.tasks.keys()):
             if self.tasks.get(task_ident, {}).get("status") in [CANCELED, CANCELING]:
                 continue  # already handling cancellation
 
-            self.update_task_data(task_ident)
+            if not self.update_task_data(task_ident):
+                continue
+
             logger.debug(f"Checking if task {task_ident} should be cancelled...")
-            event_codes = {
-                event["code"]
-                for event in self.tasks.get(task_ident, {}).get("events", [])
-            }
-            cancel_events = {CANCEL_REQUESTED, CANCELED}
-            task_status = self.tasks.get(task_ident, {}).get("status", CANCELED)
+            task_data = self.tasks.get(task_ident)
+            if not task_data:
+                continue
+
+            task_status = task_data.get("status")
+            if not task_status:
+                logger.warning(
+                    f"Task {task_ident} data is missing status; skipping cancellation "
+                    "check."
+                )
+                continue
+
+            event_codes = {event["code"] for event in task_data.get("events", [])}
             if task_status in cancel_events or event_codes & cancel_events:
                 # If a task is CANCEL_REQUESTED, then, we don't want to remove it
                 # from the list of tasks as it would already by handling cancellation
@@ -389,12 +416,22 @@ class WorkerManager(BaseWorker):
             webapi_uri=task_ident.api_uri,
         )
         if response.success and response.status_code == HTTPStatus.OK:
+            if not response.json:
+                logger.warning(
+                    f"received empty task detail for {task_ident.id}; ignoring"
+                )
+                return False
             self.tasks[task_ident] = response.json
             return True
 
-        if response.status_code == HTTPStatus.NOT_FOUND:
+        if _is_confirmed_task_not_found(response):
             logger.warning(f"task {task_ident.id} is gone. cancelling it")
             self.cancel_task(task_ident)
+        elif response.status_code == HTTPStatus.NOT_FOUND:
+            logger.warning(
+                f"received unexpected non-API 404 for task {task_ident.id}; "
+                "not cancelling it"
+            )
         else:
             logger.warning(f"couldn't retrieve task detail for {task_ident.id}")
         return response.success
@@ -402,22 +439,31 @@ class WorkerManager(BaseWorker):
     def sync_tasks_and_containers(self):
         # list of completed containers (successfully ran)
         completed_containers = list_containers(
-            self.docker, all=True, filters={"label": ["zimtask=yes"], "exited": 0}
+            self.docker,
+            all=True,
+            filters={"label": ["zimtask=yes"], "exited": 0},
+            ignore_removed=True,
         )
 
         # list of running containers
         running_containers = list_containers(
-            self.docker, filters={"label": ["zimtask=yes"]}
+            self.docker,
+            filters={"label": ["zimtask=yes"]},
+            ignore_removed=True,
         )
 
-        # list of task_ids for running containers
-        running_task_idents = [
-            TaskIdent(
-                get_label_value(self.docker, container.name, "webapi_uri"),
-                get_label_value(self.docker, container.name, "task_id"),
-            )
-            for container in running_containers
-        ]
+        # list of task_idents for running containers
+        running_task_idents: list[TaskIdent] = []
+        for container in running_containers:
+            webapi_uri = container.labels.get("webapi_uri")
+            task_id = container.labels.get("task_id")
+            if not webapi_uri or not task_id:
+                logger.warning(
+                    f"Skipping running container {container.name} missing "
+                    "webapi_uri or task_id label."
+                )
+                continue
+            running_task_idents.append(TaskIdent(webapi_uri, task_id))
 
         # remove completed containers
         for container in completed_containers:
@@ -442,45 +488,66 @@ class WorkerManager(BaseWorker):
 
         known_task_ids = {task_ident.id for task_ident in self.tasks.keys()}
 
-        # Clean up leftover container
         try:
             all_zimfarm_containers = list_containers(
-                self.docker, all=True, filters={"label": ["zimfarm"]}
+                self.docker,
+                all=True,
+                filters={"label": ["zimfarm"]},
+                ignore_removed=True,
             )
-
-            for container in all_zimfarm_containers:
-                try:
-                    task_id = get_label_value(self.docker, container.name, "task_id")
-
-                    if not task_id:
-                        continue
-
-                    if task_id not in known_task_ids:
-                        logger.info(
-                            f"Cleaning up leftover container {container.name} "
-                            f"for task {task_id}"
-                        )
-                        try:
-                            stop_container(self.docker, container.name, timeout=10)
-                        except (NotFound, Exception) as exc:
-                            logger.debug(
-                                f"Could not stop container {container.name}: {exc}"
-                            )
-
-                        try:
-                            remove_container(
-                                self.docker, container=container.name, force=True
-                            )
-                            logger.info(f"Removed leftover container {container.name}")
-                        except Exception as exc:
-                            logger.warning(
-                                f"Failed to remove container {container.name}: {exc}"
-                            )
-
-                except Exception as exc:
-                    logger.debug(f"Could not process container {container.name}: {exc}")
         except Exception as exc:
-            logger.warning(f"Error during container cleanup: {exc}")
+            logger.warning(f"Error listing containers during cleanup: {exc}")
+            return
+
+        # Derive live zimtask IDs from the same snapshot so tasks whose API lookup
+        # failed transiently remain protected. Explicitly avoid RUNNING_STATUSES here
+        # because it includes "created" and "removing", which would leak failed
+        # created containers and block cleanup of removing tasks.
+        live_zimtask_ids: set[str] = {
+            task_id
+            for container in all_zimfarm_containers
+            if container.labels.get("zimtask") == "yes"
+            and container.status in ("running", "paused", "restarting")
+            and (task_id := container.labels.get("task_id"))
+        }
+        protected_task_ids = known_task_ids | live_zimtask_ids
+
+        # Clean up leftover containers
+        for container in all_zimfarm_containers:
+            try:
+                task_id = container.labels.get("task_id")
+
+                if not task_id:
+                    continue
+
+                if task_id not in protected_task_ids:
+                    logger.info(
+                        f"Cleaning up leftover container {container.name} "
+                        f"for task {task_id}"
+                    )
+                    try:
+                        stop_container(self.docker, container.name, timeout=10)
+                    except Exception as exc:
+                        logger.debug(
+                            f"Could not stop container {container.name}: {exc}"
+                        )
+
+                    try:
+                        remove_container(
+                            self.docker, container=container.name, force=True
+                        )
+                        logger.info(f"Removed leftover container {container.name}")
+                    except NotFound as exc:
+                        logger.debug(
+                            f"Container {container.name} already removed: {exc}"
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            f"Failed to remove container {container.name}: {exc}"
+                        )
+
+            except Exception as exc:
+                logger.debug(f"Could not process container {container.name}: {exc}")
 
         # Clean up leftover workdir folders
         try:
@@ -497,7 +564,7 @@ class WorkerManager(BaseWorker):
                 # Folder name should be a task_id
                 folder_task_id = item.name
 
-                if folder_task_id in known_task_ids:
+                if folder_task_id in protected_task_ids:
                     continue
 
                 logger.info(

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
+from http import HTTPStatus
 from json import JSONDecodeError
-from typing import Any
+from typing import Any, cast
 
 import requests
 
@@ -39,23 +40,60 @@ def query_api(
         "PUT": requests.put,
     }.get(method.upper(), requests.get)
 
-    resp = None
     try:
         resp = func(
             url, headers=req_headers, json=payload, params=params, timeout=timeout
         )
+    except Exception as exc:
+        logger.exception(f"unexpected error while making request to {url} : {exc}")
         return Response(
-            status_code=resp.status_code,
-            success=resp.ok,
-            json=resp.json() if resp.text and resp.text.strip() else {},
-        )
-    except (JSONDecodeError, Exception) as exc:
-        logger.exception(
-            f"unexpected error while making request to {url} : "
-            f"{resp.text if resp else exc}"
-        )
-        return Response(
-            status_code=resp.status_code if resp else -1,
-            success=resp.ok if resp else False,
+            status_code=-1,
+            success=False,
             json={},
         )
+
+    # Skip JSON decoding on 204 No Content and empty/whitespace bodies
+    # (used by /auth/test and PATCH /tasks/{id}).
+    if resp.status_code == HTTPStatus.NO_CONTENT:
+        return Response(status_code=resp.status_code, success=resp.ok, json={})
+
+    try:
+        body = resp.text
+    except Exception as exc:
+        logger.exception(f"unexpected error while reading response from {url} : {exc}")
+        return Response(
+            status_code=resp.status_code,
+            success=False,
+            json={},
+        )
+
+    if not body or not body.strip():
+        return Response(status_code=resp.status_code, success=resp.ok, json={})
+
+    try:
+        json_data: Any = resp.json()
+    except (JSONDecodeError, ValueError):
+        logger.exception(
+            f"invalid JSON response while making request to {url} : {body}"
+        )
+        return Response(
+            status_code=resp.status_code,
+            success=False,
+            json={},
+        )
+
+    if not isinstance(json_data, dict):
+        logger.warning(
+            f"expected JSON object from {url}, got {type(json_data).__name__}: {body}"
+        )
+        return Response(
+            status_code=resp.status_code,
+            success=False,
+            json={},
+        )
+
+    return Response(
+        status_code=resp.status_code,
+        success=resp.ok,
+        json=cast(dict[str, Any], json_data),
+    )
