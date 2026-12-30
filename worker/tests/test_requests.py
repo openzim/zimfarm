@@ -1,10 +1,13 @@
 from http import HTTPStatus
+from pathlib import Path
 from typing import Any
 
 import pytest
 import requests
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from zimfarm_worker.common.requests import Response, query_api
+from zimfarm_worker.common.worker import BaseWorker
 
 
 def _make_http_response(
@@ -288,3 +291,46 @@ def test_query_api_body_read_error_preserves_status_code(
         json={},
     )
     assert "unexpected error while reading response" in caplog.text
+
+
+def test_base_worker_query_api_retries_after_non_json_401_html(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-JSON 401 HTML preserves status_code=401 so BaseWorker retries auth."""
+    worker = BaseWorker(
+        worker_name="test-worker",
+        webapi_uris=["https://api.example.org/v2"],
+        workdir=tmp_path,
+    )
+    worker.private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    responses = [
+        _make_http_response(
+            status_code=HTTPStatus.UNAUTHORIZED,
+            body="<html><body>401 Unauthorized</body></html>",
+            content_type="text/html",
+        ),
+        _make_http_response(
+            status_code=HTTPStatus.OK,
+            body='{"status": "ok"}',
+        ),
+    ]
+    calls = 0
+
+    def _fake_get(*_args: Any, **_kwargs: Any) -> requests.Response:
+        nonlocal calls
+        resp = responses[calls]
+        calls += 1
+        return resp
+
+    monkeypatch.setattr(requests, "get", _fake_get)
+
+    result = worker.query_api(method="GET", path="/tasks/task-1")
+
+    assert calls == 2
+    assert result == Response(
+        status_code=HTTPStatus.OK,
+        success=True,
+        json={"status": "ok"},
+    )

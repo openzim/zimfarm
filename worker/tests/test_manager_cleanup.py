@@ -769,3 +769,73 @@ def test_real_zimfarm_404_response_cancels_task_end_to_end(
 
     stop_worker.assert_called_once_with(ident, timeout=60)
     assert ident not in manager.tasks
+
+
+def test_running_zimtask_missing_webapi_uri_skipped_in_sync_and_protected_in_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Running zimtask missing webapi_uri is skipped by sync but spared by cleanup."""
+    manager = _make_manager(tmp_path)
+    workdir = _make_workdir(tmp_path, TASK_ID)
+    zimtask = _make_zimtask(TASK_ID, status="running", webapi_uri=None)
+    scraper = _make_child("zimscraper", TASK_ID, status="running")
+    stopped, removed, _ = _install_docker_mocks(monkeypatch, [zimtask, scraper])
+
+    query_mock = MagicMock()
+    monkeypatch.setattr(manager, "query_api", query_mock)
+
+    manager.sync_tasks_and_containers()
+    manager.cleanup_leftovers()
+
+    query_mock.assert_not_called()
+    assert manager.tasks == {}
+    assert stopped == []
+    assert removed == []
+    assert workdir.exists()
+
+
+@pytest.mark.parametrize("status", [CANCELING, CANCELED])
+def test_check_cancellation_skips_already_canceling_or_canceled_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+) -> None:
+    """Tasks already in CANCELING/CANCELED are skipped without re-fetching."""
+    manager = _make_manager(tmp_path)
+    ident = TaskIdent(API_URI, TASK_ID)
+    manager.tasks[ident] = {"id": TASK_ID, "status": status, "events": []}
+
+    update_mock = MagicMock()
+    cancel_mock = MagicMock()
+    monkeypatch.setattr(manager, "update_task_data", update_mock)
+    monkeypatch.setattr(manager, "cancel_task", cancel_mock)
+
+    manager.check_cancellation()
+
+    update_mock.assert_not_called()
+    cancel_mock.assert_not_called()
+
+
+def test_cleanup_leftovers_handles_nonexistent_workdir_and_regular_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nonexistent workdir and regular files inside workdir must not crash cleanup."""
+    _install_docker_mocks(monkeypatch, [])
+
+    # Nonexistent workdir
+    missing_dir = tmp_path / "does-not-exist"
+    manager_missing = _make_manager(missing_dir)
+    manager_missing.cleanup_leftovers()
+    assert not missing_dir.exists()
+
+    # Regular file inside existing workdir alongside an orphan dir
+    stray_file = tmp_path / "keep-me.txt"
+    stray_file.write_text("metadata", encoding="utf-8")
+    orphan_dir = _make_workdir(tmp_path, ORPHAN_TASK_ID)
+    manager = _make_manager(tmp_path)
+    manager.cleanup_leftovers()
+
+    assert stray_file.exists()
+    assert not orphan_dir.exists()
