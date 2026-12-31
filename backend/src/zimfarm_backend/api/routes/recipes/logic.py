@@ -362,7 +362,10 @@ def get_similar_recipe(
         accessible_team_ids=accessible_team_ids,
         lang=params.lang,
         tags=params.tag,
+        name=params.name,
         archived=params.archived,
+        offliners=params.offliner,
+        teams=params.team,
         similarity_data=recipe.similarity_data,
         omit_names=[recipe.name],
     )
