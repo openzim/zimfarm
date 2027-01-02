@@ -251,6 +251,50 @@ def test_get_similar_recipes(
 
 
 @pytest.mark.parametrize(
+    "query,expected_name",
+    [
+        ("name=fr", "wiki_fr"),
+        ("team=wikimedia", "wiki_en"),
+        ("offliner=ted", "talks"),
+    ],
+)
+def test_get_similar_recipes_filters(
+    client: TestClient,
+    create_account: Callable[..., Account],
+    dbsession: OrmSession,
+    create_recipe: Callable[..., Recipe],
+    create_recipe_config: Callable[..., RecipeConfigSchema],
+    create_team: Callable[..., Team],
+    query: str,
+    expected_name: str,
+):
+    wikimedia = create_team(name="wikimedia", is_private=False)
+    for recipe in (
+        create_recipe(name="source"),
+        create_recipe(name="wiki_fr"),
+        create_recipe(name="wiki_en", teams=[wikimedia]),
+        create_recipe(name="talks", recipe_config=create_recipe_config(offliner="ted")),
+    ):
+        recipe.similarity_data = ["shared"]
+    dbsession.flush()
+
+    account = create_account(permission=RoleEnum.PROCESSOR)
+    access_token = generate_access_token(
+        issue_time=getnow(),
+        account_id=str(account.id),
+    )
+    response = client.get(
+        f"/v2/recipes/source/similar?{query}",
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+
+    assert response.status_code == HTTPStatus.OK
+    data = response.json()
+    assert [item["name"] for item in data["items"]] == [expected_name]
+    assert data["meta"]["count"] == 1
+
+
+@pytest.mark.parametrize(
     "payload,expected_status_code",
     [
         pytest.param(
