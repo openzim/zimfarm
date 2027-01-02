@@ -279,7 +279,10 @@ def test_get_similar_recipes_filters(
     dbsession.flush()
 
     account = create_account(permission=RoleEnum.PROCESSOR)
-    access_token = generate_access_token(issue_time=getnow(), account_id=str(account.id))
+    access_token = generate_access_token(
+        issue_time=getnow(),
+        account_id=str(account.id),
+    )
     response = client.get(
         f"/v2/recipes/source/similar?{query}",
         headers={"Authorization": f"Bearer {access_token}"},
